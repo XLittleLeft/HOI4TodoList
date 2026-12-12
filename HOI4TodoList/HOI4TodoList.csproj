@@ -1,0 +1,25 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>HOI4TodoList</RootNamespace>
+    <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+    <Authors>XLittleLeft</Authors>
+    <Company>XLittleLeft</Company>
+    <Product>钢铁雄心待办指挥部 (HOI4TodoList)</Product>
+    <Copyright>Copyright © 2026 XLittleLeft (https://github.com/XLittleLeft/HOI4TodoList) - CC BY-NC-SA 4.0 Non-Commercial</Copyright>
+    <RepositoryUrl>https://github.com/XLittleLeft/HOI4TodoList</RepositoryUrl>
+    <PackageLicenseExpression>CC-BY-NC-SA-4.0</PackageLicenseExpression>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Update="UI\**\*.cs">
+      <SubType>Code</SubType>
+    </Compile>
+  </ItemGroup>
+
+</Project>
