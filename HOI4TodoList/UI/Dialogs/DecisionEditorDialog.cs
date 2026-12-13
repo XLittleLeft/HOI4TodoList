@@ -21,6 +21,7 @@ namespace HOI4TodoList.UI.Dialogs
         private readonly NumericUpDown _numRewardStab;
         private readonly NumericUpDown _numPenaltyStab;
         private readonly CheckBox _chkRepeatable;
+        private readonly CheckBox _chkNaturalDay;
         private readonly NumericUpDown _numCooldownHours;
         private readonly ComboBox _cmbReqFocus;
         private readonly ComboBox _cmbFocusTiming;
@@ -49,7 +50,7 @@ namespace HOI4TodoList.UI.Dialogs
             };
 
             Text = _isNew ? "新建决议 / 倒计时任务" : $"编辑决议 - {_editing.Title}";
-            Size = new Size(560, 680);
+            Size = new Size(560, 712);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -103,7 +104,19 @@ namespace HOI4TodoList.UI.Dialogs
             AddQuickPreset(panel, "25分", 390, y, 0, 0, 25);
             AddQuickPreset(panel, "24时", 434, y, 1, 0, 0);
             AddQuickPreset(panel, "7天", 478, y, 7, 0, 0);
-            y += 38;
+            y += 32;
+
+            _chkNaturalDay = new CheckBox
+            {
+                Text = "按自然日同步倒计时（对应当天 00:00~24:00 真实剩余时间，跨天 00:00 自动刷新）",
+                Checked = _editing.SyncWithNaturalDay,
+                Location = new Point(118, y),
+                AutoSize = true,
+                ForeColor = Hoi4Theme.TextGold,
+                Font = Hoi4Theme.FontSmall
+            };
+            panel.Controls.Add(_chkNaturalDay);
+            y += 30;
 
             // Cost & Rewards
             AddLabel(panel, "消耗点数：", 16, y + 4);
@@ -231,7 +244,16 @@ namespace HOI4TodoList.UI.Dialogs
             _editing.RewardPoliticalPower = (int)_numRewardPp.Value;
             _editing.RewardStability = (double)_numRewardStab.Value;
             _editing.PenaltyStability = (double)_numPenaltyStab.Value;
-            _editing.IsRepeatable = _chkRepeatable.Checked;
+            _editing.IsRepeatable = _chkRepeatable.Checked || _chkNaturalDay.Checked;
+            _editing.SyncWithNaturalDay = _chkNaturalDay.Checked;
+            if (_editing.SyncWithNaturalDay)
+            {
+                _editing.Type = DecisionType.TimedMission;
+                _editing.DurationSeconds = 86400;
+                var now = DateTime.Now;
+                _editing.RemainingSeconds = Math.Max(1, (now.Date.AddDays(1) - now).TotalSeconds);
+                _editing.CalendarDayStamp ??= now.ToString("yyyy-MM-dd");
+            }
             _editing.CooldownSeconds = (double)_numCooldownHours.Value * 3600;
 
             string? reqFocus = (_cmbReqFocus.SelectedItem as ComboItem)?.Id;

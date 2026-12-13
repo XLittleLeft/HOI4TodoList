@@ -28,6 +28,22 @@ namespace HOI4TodoList.UI
                 statusText = "🔒 尚未解锁（需先满足下方国策或前置条件）";
                 statusColor = Hoi4Theme.TextRed;
             }
+            else if (dec.SyncWithNaturalDay && dec.Status == DecisionStatus.InProgress)
+            {
+                double passedPct = (1.0 - dec.RemainingSeconds / 86400.0) * 100.0;
+                statusText = $"⏱ 今日(24:00截止)剩余：{GameEngine.FormatDuration(dec.RemainingSeconds)}（今日已过 {passedPct:0.#}%）";
+                statusColor = dec.RemainingSeconds < 3 * 3600 ? Hoi4Theme.TextRed : Hoi4Theme.TextAmber;
+                progress = dec.RemainingSeconds / 86400.0;
+                pStart = Hoi4Theme.MissionBarStart;
+                pEnd = Hoi4Theme.MissionBarEnd;
+            }
+            else if (dec.SyncWithNaturalDay && dec.Status == DecisionStatus.Completed)
+            {
+                var now = DateTime.Now;
+                double toMidnight = Math.Max(0, (now.Date.AddDays(1) - now).TotalSeconds);
+                statusText = $"✓ 今日打卡已完成！将于今晚 24:00 自动刷新（距明日还剩 {GameEngine.FormatDuration(toMidnight)}）";
+                statusColor = Hoi4Theme.TextGreen;
+            }
             else if (dec.Status == DecisionStatus.InProgress)
             {
                 double total = Math.Max(1, dec.DurationSeconds);

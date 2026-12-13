@@ -8,6 +8,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>HOI4TodoList</RootNamespace>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+    <Version>2.0.0</Version>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <FileVersion>2.0.0.0</FileVersion>
     <Authors>XLittleLeft</Authors>
     <Company>XLittleLeft</Company>
     <Product>钢铁雄心待办指挥部 (HOI4TodoList)</Product>

@@ -9,6 +9,8 @@ namespace HOI4TodoList
     public partial class Form1 : Form
     {
         private readonly GameEngine _engine;
+        private readonly CountrySelectControl _countrySelectView;
+        private readonly Panel _hqWorkspaceHost;
         private readonly TopBarControl _topBar;
         private readonly Panel _contentHost;
         private readonly DecisionsViewControl _decisionsView;
@@ -19,14 +21,15 @@ namespace HOI4TodoList
         private readonly System.Windows.Forms.Timer _tickTimer;
         private readonly Queue<Hoi4EventNotification> _pendingPopups = new();
         private bool _showingPopup;
+        private bool _inCountrySelect;
 
         public Form1()
         {
             InitializeComponent();
 
             Text = "钢铁雄心待办指挥部 · HOI4 Decisions & Focus Todo List";
-            MinimumSize = new Size(1020, 660);
-            Size = new Size(1260, 800);
+            MinimumSize = new Size(1020, 680);
+            Size = new Size(1280, 820);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Hoi4Theme.BgDeep;
             ForeColor = Hoi4Theme.TextPrimary;
@@ -34,13 +37,29 @@ namespace HOI4TodoList
 
             HandleCreated += (_, _) => Hoi4Theme.ApplyDarkTitleBar(this);
 
-            // Initialize persistent state & game engine
-            var state = StorageService.LoadOrCreate();
-            _engine = new GameEngine(state);
+            // Load preferences & initial nation state
+            var allNations = StorageService.LoadAllNations();
+            var prefs = StorageService.LoadPreferences();
+            Hoi4SoundService.Enabled = prefs.EnableSoundEffects;
 
-            // Top HOI4 Resource & Navigation Bar
+            var initialNation = allNations.FirstOrDefault(n => n.NationId == prefs.LastSelectedNationId)
+                ?? allNations.First();
+            _engine = new GameEngine(initialNation);
+
+            // 1. Full-window HOI4 Country Selection Screen
+            _countrySelectView = new CountrySelectControl();
+            _countrySelectView.NationLaunched += EnterNationHq;
+
+            // 2. Main Nation HQ Workspace container
+            _hqWorkspaceHost = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Hoi4Theme.BgDeep
+            };
+
             _topBar = new TopBarControl(_engine);
             _topBar.TabSelected += SwitchTab;
+            _topBar.CountrySelectRequested += ShowCountrySelectScreen;
             _topBar.FocusBannerClicked += () =>
             {
                 SwitchTab(MainTab.FocusTree);
@@ -50,7 +69,6 @@ namespace HOI4TodoList
                 }
             };
 
-            // Bottom subtle HOI4 status & toast bar
             _statusStrip = new Panel
             {
                 Dock = DockStyle.Bottom,
@@ -69,11 +87,10 @@ namespace HOI4TodoList
                 Padding = new Padding(12, 0, 12, 0),
                 Font = Hoi4Theme.FontSmall,
                 ForeColor = Hoi4Theme.TextSecondary,
-                Text = "就绪 · 鼠标悬停任意决议或国策可查看钢铁雄心4风格实时浮窗 · 推荐前往「国家焦点树」开启默认国策「学习一星期」"
+                Text = "就绪 · 点击左上角军旗或「⚑ 切换国家」可随时返回国家选择界面（各国家存档完全独立）"
             };
             _statusStrip.Controls.Add(_lblToast);
 
-            // Content Views Host
             _contentHost = new Panel
             {
                 Dock = DockStyle.Fill,
@@ -98,14 +115,18 @@ namespace HOI4TodoList
             _focusTreeView.RequestGoToDecisions += () => SwitchTab(MainTab.Decisions);
 
             _chronicleView = new ChronicleViewControl(_engine);
+            _chronicleView.CountrySelectRequested += ShowCountrySelectScreen;
 
             _contentHost.Controls.Add(_decisionsView);
             _contentHost.Controls.Add(_focusTreeView);
             _contentHost.Controls.Add(_chronicleView);
 
-            Controls.Add(_contentHost);
-            Controls.Add(_topBar);
-            Controls.Add(_statusStrip);
+            _hqWorkspaceHost.Controls.Add(_contentHost);
+            _hqWorkspaceHost.Controls.Add(_topBar);
+            _hqWorkspaceHost.Controls.Add(_statusStrip);
+
+            Controls.Add(_countrySelectView);
+            Controls.Add(_hqWorkspaceHost);
 
             // Wire engine events
             _engine.StateChanged += OnEngineStateChanged;
@@ -115,12 +136,25 @@ namespace HOI4TodoList
 
             SwitchTab(MainTab.Decisions);
 
-            // Smooth 250ms simulation/UI timer
+            // Start either in Country Selection screen (default HOI4 experience!) or directly inside last nation
+            if (prefs.AutoEnterLastNation)
+            {
+                _inCountrySelect = false;
+                _countrySelectView.Visible = false;
+                _hqWorkspaceHost.Visible = true;
+            }
+            else
+            {
+                ShowCountrySelectScreen();
+            }
+
+            // Smooth 250ms simulation/UI timer (only ticks active nation when inside HQ)
             _tickTimer = new System.Windows.Forms.Timer { Interval = 250 };
             _tickTimer.Tick += (_, _) =>
             {
+                if (_inCountrySelect) return;
                 _engine.Tick();
-                _topBar.Invalidate(); // keeps clock ticking live every quarter second
+                _topBar.Invalidate();
             };
             _tickTimer.Start();
 
@@ -130,6 +164,30 @@ namespace HOI4TodoList
                 Hoi4TooltipForm.HideTooltip();
                 StorageService.Save(_engine.State);
             };
+        }
+
+        private void ShowCountrySelectScreen()
+        {
+            Hoi4TooltipForm.HideTooltip();
+            StorageService.Save(_engine.State);
+            _inCountrySelect = true;
+            _hqWorkspaceHost.Visible = false;
+            _countrySelectView.ReloadNations(_engine.State.NationId);
+            _countrySelectView.Visible = true;
+            _countrySelectView.BringToFront();
+        }
+
+        private void EnterNationHq(AppState targetNation)
+        {
+            Hoi4TooltipForm.HideTooltip();
+            _inCountrySelect = false;
+            _engine.LoadNation(targetNation);
+            _countrySelectView.Visible = false;
+            _hqWorkspaceHost.Visible = true;
+            _hqWorkspaceHost.BringToFront();
+
+            _focusTreeView.OnModeSwitched();
+            SwitchTab(MainTab.Decisions);
         }
 
         private void SwitchTab(MainTab tab)
@@ -147,7 +205,7 @@ namespace HOI4TodoList
 
         private void OnEngineStateChanged()
         {
-            if (IsDisposed) return;
+            if (IsDisposed || _inCountrySelect) return;
             _topBar.Invalidate();
             if (_decisionsView.Visible) _decisionsView.RefreshView();
             if (_focusTreeView.Visible) _focusTreeView.RefreshView();
@@ -156,7 +214,7 @@ namespace HOI4TodoList
 
         private void OnEngineTimerTicked()
         {
-            if (IsDisposed) return;
+            if (IsDisposed || _inCountrySelect) return;
             _topBar.Invalidate();
             if (_decisionsView.Visible) _decisionsView.TickVisualRefresh();
             if (_focusTreeView.Visible) _focusTreeView.TickVisualRefresh();
@@ -177,7 +235,7 @@ namespace HOI4TodoList
 
         private void OnEventPopup(Hoi4EventNotification ev)
         {
-            if (IsDisposed) return;
+            if (IsDisposed || _inCountrySelect) return;
             _pendingPopups.Enqueue(ev);
             if (_showingPopup) return;
 
@@ -186,11 +244,11 @@ namespace HOI4TodoList
 
         private void ProcessPopupQueue()
         {
-            if (_showingPopup || IsDisposed) return;
+            if (_showingPopup || IsDisposed || _inCountrySelect) return;
             _showingPopup = true;
             try
             {
-                while (_pendingPopups.Count > 0 && !IsDisposed)
+                while (_pendingPopups.Count > 0 && !IsDisposed && !_inCountrySelect)
                 {
                     var next = _pendingPopups.Dequeue();
                     Hoi4TooltipForm.HideTooltip();

@@ -201,6 +201,12 @@ namespace HOI4TodoList.UI.Controls
 
         public void RefreshView()
         {
+            if (_selectedDecisionId is null || _engine.GetDecision(_selectedDecisionId) is null)
+            {
+                _selectedDecisionId = _engine.State.Decisions.FirstOrDefault(d => d.Status == DecisionStatus.InProgress)?.Id
+                    ?? _engine.State.Decisions.FirstOrDefault()?.Id;
+            }
+            _chkShowLocked.Checked = _engine.State.ShowLockedFocusDecisions;
             _canvas.SetQuery(_filter.ToString(), _txtSearch.Text.Trim(), _selectedDecisionId);
             _canvas.Invalidate();
             RebuildInspector();
@@ -223,7 +229,9 @@ namespace HOI4TodoList.UI.Controls
 
             if (dec.Status == DecisionStatus.InProgress)
             {
-                string prefix = dec.Type == DecisionType.TimedMission ? "⏱ 截止倒计时：" : "⏳ 执行剩余：";
+                string prefix = dec.SyncWithNaturalDay
+                    ? $"⏱ 今日剩余（24:00截止，已过 {(1.0 - dec.RemainingSeconds / 86400.0):P0}）："
+                    : (dec.Type == DecisionType.TimedMission ? "⏱ 截止倒计时：" : "⏳ 执行剩余：");
                 _lblInspectorCountdown.Text = prefix + GameEngine.FormatDuration(dec.RemainingSeconds);
                 _pnlInspectorProgress?.Invalidate();
             }
@@ -295,6 +303,8 @@ namespace HOI4TodoList.UI.Controls
             {
                 string cText = dec.Status switch
                 {
+                    DecisionStatus.InProgress when dec.SyncWithNaturalDay => $"⏱ 今日剩余（24:00截止，已过 {(1.0 - dec.RemainingSeconds / 86400.0):P0}）：{GameEngine.FormatDuration(dec.RemainingSeconds)}",
+                    DecisionStatus.Completed when dec.SyncWithNaturalDay => $"✓ 今日打卡已完成（次日 00:00 自动刷新新一轮）",
                     DecisionStatus.InProgress when dec.Type == DecisionType.TimedMission => $"⏱ 截止倒计时：{GameEngine.FormatDuration(dec.RemainingSeconds)}",
                     DecisionStatus.InProgress => $"⏳ 执行剩余：{GameEngine.FormatDuration(dec.RemainingSeconds)}",
                     DecisionStatus.Cooldown => $"❄ 冷却剩余：{GameEngine.FormatDuration(dec.CooldownRemainingSeconds)}",
@@ -879,15 +889,26 @@ namespace HOI4TodoList.UI.Controls
                 ? Hoi4Theme.TextMuted
                 : (dec.Status == DecisionStatus.Completed ? Hoi4Theme.TextGreen : Hoi4Theme.TextPrimary);
 
+            bool isZsb = _engine.State.EnableDailyZsbRotation;
+            var rot = _engine.GetDailyRotationSchedule();
             string titleText = dec.Title;
+            bool isRecommendedRot = isZsb && dec.SubjectRoleTag == rot.RecommendedRotationTag;
+            if (isRecommendedRot)
+            {
+                titleText = (rot.IsPreviewTomorrow ? "★ [明日轮值] " : "★ [今日轮值] ") + titleText;
+            }
             if (dec.SubConditions.Count > 0 && dec.Status != DecisionStatus.Completed)
             {
                 int met = dec.SubConditions.Count(s => s.IsMet);
                 titleText += $"  [{met}/{dec.SubConditions.Count}]";
             }
 
+            Color finalTitleColor = isRecommendedRot && unlocked
+                ? Hoi4Theme.TextGold
+                : titleColor;
+
             TextRenderer.DrawText(g, titleText, Hoi4Theme.FontBodyBold,
-                new Rectangle(contentLeft, rect.Y + 6, contentW, 20), titleColor,
+                new Rectangle(contentLeft, rect.Y + 6, contentW, 20), finalTitleColor,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
             // Subtitle / Countdown Bar
@@ -896,15 +917,24 @@ namespace HOI4TodoList.UI.Controls
                 double total = Math.Max(1, dec.DurationSeconds);
                 bool isMission = dec.Type == DecisionType.TimedMission;
                 double ratio = isMission ? (dec.RemainingSeconds / total) : (1.0 - dec.RemainingSeconds / total);
-                string barLabel = isMission
-                    ? $"⏱ 剩余 {GameEngine.FormatDuration(dec.RemainingSeconds)}"
-                    : $"⏳ 专注中 · 剩 {GameEngine.FormatDuration(dec.RemainingSeconds)}";
+                string barLabel = dec.SyncWithNaturalDay
+                    ? $"⏱ 今日剩余 {GameEngine.FormatDuration(dec.RemainingSeconds)}  (今日已过 {(1.0 - ratio):P0} · 24:00刷新)"
+                    : (isMission
+                        ? $"⏱ 剩余 {GameEngine.FormatDuration(dec.RemainingSeconds)}"
+                        : $"⏳ 专注中 · 剩 {GameEngine.FormatDuration(dec.RemainingSeconds)}");
 
                 var barRect = new Rectangle(contentLeft, rect.Y + 32, contentW, 22);
                 Hoi4Theme.DrawProgressBar(g, barRect, ratio,
                     isMission ? Hoi4Theme.MissionBarStart : Hoi4Theme.ActiveBarStart,
                     isMission ? Hoi4Theme.MissionBarEnd : Hoi4Theme.ActiveBarEnd,
                     barLabel);
+            }
+            else if (dec.Status == DecisionStatus.Completed && dec.SyncWithNaturalDay)
+            {
+                TextRenderer.DrawText(g, "✓ 今日1小时任务已圆满达成 · 今晚 24:00 自动刷新明日新一轮", Hoi4Theme.FontSmallBold,
+                    new Rectangle(contentLeft, rect.Y + 27, contentW, 18),
+                    Hoi4Theme.TextGreen,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
             else if (dec.Status == DecisionStatus.Cooldown)
             {
@@ -1000,7 +1030,10 @@ namespace HOI4TodoList.UI.Controls
                 }
             }
 
-            bool changed = found?.Decision?.Id != _hoveredBox?.Decision?.Id
+            bool enteredNewItem = found?.Decision is not null && found.Decision.Id != _hoveredBox?.Decision?.Id;
+            bool enteredBtn = onBtn && !_hoveringActionBtn;
+            bool changed = enteredNewItem
+                || found?.Decision?.Id != _hoveredBox?.Decision?.Id
                 || found?.Category?.Id != _hoveredBox?.Category?.Id
                 || onBtn != _hoveringActionBtn;
 
@@ -1010,6 +1043,10 @@ namespace HOI4TodoList.UI.Controls
 
             if (changed)
             {
+                if (enteredNewItem || enteredBtn)
+                {
+                    Hoi4SoundService.Play(Hoi4Sfx.UiHover);
+                }
                 Invalidate();
                 if (found?.Decision is not null)
                 {
@@ -1068,6 +1105,7 @@ namespace HOI4TodoList.UI.Controls
 
             if (found.Category is not null)
             {
+                Hoi4SoundService.Play(Hoi4Sfx.PaperTab);
                 found.Category.IsExpanded = !found.Category.IsExpanded;
                 StorageService.Save(_engine.State);
                 Invalidate();
@@ -1083,12 +1121,17 @@ namespace HOI4TodoList.UI.Controls
                 {
                     if (found.Decision.Status == DecisionStatus.Failed)
                     {
+                        Hoi4SoundService.Play(Hoi4Sfx.DecisionEnact);
                         _engine.RestartOrResetDecision(found.Decision.Id);
                     }
                     else
                     {
                         _engine.ExecuteOrCompleteDecision(found.Decision.Id);
                     }
+                }
+                else
+                {
+                    Hoi4SoundService.Play(Hoi4Sfx.UiClick);
                 }
                 Invalidate();
             }

@@ -22,6 +22,7 @@ namespace HOI4TodoList.UI.Controls
 
         public event Action<MainTab>? TabSelected;
         public event Action? FocusBannerClicked;
+        public event Action? CountrySelectRequested;
 
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public MainTab ActiveTab
@@ -113,40 +114,60 @@ namespace HOI4TodoList.UI.Controls
             int urgentActive = _engine.State.Decisions.Count(d => d.Status == DecisionStatus.InProgress);
             string decLabel = urgentActive > 0 ? $"决议与任务 ({urgentActive} 进行中)" : "决议与任务";
 
-            tabX = DrawNavTab(g, "tab_decisions", MainTab.Decisions, tabX, tabY, 178, tabH, IconKind.Scroll, decLabel);
-            tabX = DrawNavTab(g, "tab_focus", MainTab.FocusTree, tabX + 6, tabY, 152, tabH, IconKind.Star, "国家焦点树");
-            DrawNavTab(g, "tab_chronicle", MainTab.Chronicle, tabX + 6, tabY, 156, tabH, IconKind.Medal, "国家精神与档案");
+            tabX = DrawNavTab(g, "tab_decisions", MainTab.Decisions, tabX, tabY, 174, tabH, IconKind.Scroll, decLabel);
+            tabX = DrawNavTab(g, "tab_focus", MainTab.FocusTree, tabX + 6, tabY, 142, tabH, IconKind.Star, "国家焦点树");
+            tabX = DrawNavTab(g, "tab_chronicle", MainTab.Chronicle, tabX + 6, tabY, 148, tabH, IconKind.Medal, "国家精神与档案");
 
-            // Right-side subtle indicator on second row
-            var modeText = _engine.State.TimeScale <= 1.01
-                ? "时间流速：真实时间 (1x)"
-                : $"演示加速中：{_engine.State.TimeScale:0}x（点击右上角切回真实）";
-            var modeColor = _engine.State.TimeScale <= 1.01 ? Hoi4Theme.TextMuted : Hoi4Theme.TextAmber;
-            TextRenderer.DrawText(g, modeText, Hoi4Theme.FontSmall,
-                new Rectangle(Width - 360, tabY + 7, 348, 20), modeColor,
-                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            // Sound toggle button
+            var sfxRect = new Rectangle(tabX + 10, tabY + 2, 82, tabH - 4);
+            _hitRects["btn_sfx"] = sfxRect;
+            bool sfxOn = _engine.State.EnableSoundEffects;
+            Hoi4Theme.DrawActionButton(g, sfxRect, sfxOn ? "🔊 音效:开" : "🔇 音效:关",
+                enabled: true, hovered: _hoveredKey == "btn_sfx", highlightGold: false);
+
+            // Return to HOI4 Country Selection Screen button
+            var countryBtnRect = new Rectangle(sfxRect.Right + 8, tabY + 2, 98, tabH - 4);
+            _hitRects["btn_country_select"] = countryBtnRect;
+            Hoi4Theme.DrawActionButton(g, countryBtnRect, "⚑ 切换国家",
+                enabled: true, hovered: _hoveredKey == "btn_country_select", highlightGold: true);
+
+            // Right-side status / Shandong ZhuanShengBen daily 1-hour rotation schedule
+            bool isZsb = _engine.State.EnableDailyZsbRotation;
+            string rightInfo;
+            Color infoColor;
+            if (isZsb)
+            {
+                var rot = _engine.GetDailyRotationSchedule();
+                rightInfo = _engine.State.TimeScale <= 1.01
+                    ? $"📅 {rot.BannerText}"
+                    : $"⚡ {_engine.State.TimeScale:0}x | {rot.BannerText}";
+                infoColor = _engine.State.TimeScale <= 1.01 ? Hoi4Theme.TextGold : Hoi4Theme.TextAmber;
+            }
+            else
+            {
+                rightInfo = _engine.State.TimeScale <= 1.01
+                    ? $"当前执掌：{_engine.State.NationName}  ·  时间流速：真实时间 (1x)"
+                    : $"当前执掌：{_engine.State.NationName}  ·  演示加速：{_engine.State.TimeScale:0}x";
+                infoColor = _engine.State.TimeScale <= 1.01 ? Hoi4Theme.TextSecondary : Hoi4Theme.TextAmber;
+            }
+
+            int infoLeft = countryBtnRect.Right + 10;
+            if (Width - infoLeft > 120)
+            {
+                TextRenderer.DrawText(g, rightInfo, isZsb ? Hoi4Theme.FontSmallBold : Hoi4Theme.FontSmall,
+                    new Rectangle(infoLeft, tabY + 6, Width - infoLeft - 12, 20), infoColor,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
         }
 
         private void DrawFlagCrest(Graphics g, Rectangle rect)
         {
-            Hoi4Theme.DrawBevelPanel(g, rect,
-                Color.FromArgb(132, 34, 34),
-                Color.FromArgb(88, 20, 22),
-                Hoi4Theme.BrassMid, goldTrim: true);
-
-            // Diagonal steel/gold tactical band
-            using var bandBrush = new SolidBrush(Color.FromArgb(30, 40, 48));
-            g.FillPolygon(bandBrush,
-            [
-                new Point(rect.Left + 2, rect.Bottom - 16),
-                new Point(rect.Right - 2, rect.Top + 6),
-                new Point(rect.Right - 2, rect.Bottom - 2),
-                new Point(rect.Left + 2, rect.Bottom - 2)
-            ]);
-            using var goldStripe = new Pen(Hoi4Theme.BrassBright, 1.8f);
-            g.DrawLine(goldStripe, rect.Left + 2, rect.Bottom - 16, rect.Right - 2, rect.Top + 6);
-
-            Hoi4Icons.DrawIcon(g, new Rectangle(rect.Left + 19, rect.Top + 9, 24, 24), IconKind.Star, Hoi4Theme.BrassBright);
+            Hoi4Icons.DrawNationFlag(g, rect, _engine.State.FlagStyle);
+            if (_hoveredKey == "nation")
+            {
+                using var hl = new Pen(Hoi4Theme.BrassBright, 2f);
+                g.DrawRectangle(hl, rect.X, rect.Y, rect.Width - 1, rect.Height - 1);
+            }
         }
 
         private int DrawResourcePill(Graphics g, string key, int x, int y, int w, int h, IconKind icon, string value, string label, Color accent)
@@ -342,20 +363,43 @@ namespace HOI4TodoList.UI.Controls
                 switch (kv.Key)
                 {
                     case "tab_decisions":
+                        Hoi4SoundService.Play(Hoi4Sfx.PaperTab);
                         ActiveTab = MainTab.Decisions;
                         TabSelected?.Invoke(MainTab.Decisions);
                         return;
                     case "tab_focus":
+                        Hoi4SoundService.Play(Hoi4Sfx.PaperTab);
                         ActiveTab = MainTab.FocusTree;
                         TabSelected?.Invoke(MainTab.FocusTree);
                         return;
                     case "tab_chronicle":
+                        Hoi4SoundService.Play(Hoi4Sfx.PaperTab);
                         ActiveTab = MainTab.Chronicle;
                         TabSelected?.Invoke(MainTab.Chronicle);
                         return;
                     case "active_focus":
+                        Hoi4SoundService.Play(Hoi4Sfx.PaperTab);
                         ActiveTab = MainTab.FocusTree;
                         FocusBannerClicked?.Invoke();
+                        return;
+                    case "btn_sfx":
+                        _engine.State.EnableSoundEffects = !_engine.State.EnableSoundEffects;
+                        Hoi4SoundService.Enabled = _engine.State.EnableSoundEffects;
+                        if (Hoi4SoundService.Enabled)
+                        {
+                            Hoi4SoundService.Play(Hoi4Sfx.DecisionComplete);
+                        }
+                        var prefs = StorageService.LoadPreferences();
+                        prefs.EnableSoundEffects = _engine.State.EnableSoundEffects;
+                        StorageService.SavePreferences(prefs);
+                        StorageService.Save(_engine.State);
+                        Invalidate();
+                        return;
+                    case "nation":
+                    case "btn_country_select":
+                        Hoi4SoundService.Play(Hoi4Sfx.PaperTab);
+                        Hoi4TooltipForm.HideTooltip(this);
+                        CountrySelectRequested?.Invoke();
                         return;
                     case "spd_1":
                         SetSpeed(1.0);
@@ -375,6 +419,7 @@ namespace HOI4TodoList.UI.Controls
 
         private void SetSpeed(double scale)
         {
+            Hoi4SoundService.Play(Hoi4Sfx.UiClick);
             _engine.State.TimeScale = scale;
             StorageService.Save(_engine.State);
             Invalidate();
@@ -491,6 +536,34 @@ namespace HOI4TodoList.UI.Controls
                                 ]
                             }
                         ]
+                    };
+                    return true;
+
+                case "btn_sfx":
+                    provider = () => new Hoi4TooltipData
+                    {
+                        Title = "钢四风格程序化音效系统",
+                        BadgeText = _engine.State.EnableSoundEffects ? "已开启" : "已静音",
+                        BadgeColor = _engine.State.EnableSoundEffects ? Hoi4Theme.TextGreen : Hoi4Theme.TextMuted,
+                        Icon = IconKind.Flame,
+                        FlavorText = "内置零外部依赖的 PCM 合成音效：涵盖机械按钮点击、卷宗切换、钢印颁布决议、任务完成勋章和弦、战鼓启动国策与铜管号角国策完成音效。点击可随时开关。"
+                    };
+                    return true;
+
+                case "nation":
+                case "btn_country_select":
+                    provider = () => new Hoi4TooltipData
+                    {
+                        Title = $"当前国家：{_engine.State.NationName}",
+                        BadgeText = "点击切换国家",
+                        BadgeColor = Hoi4Theme.BrassBright,
+                        Icon = IconKind.Flag,
+                        StatusBannerText = $"{_engine.State.LeaderTitle}  ·  {_engine.State.IdeologyName}",
+                        StatusBannerColor = Hoi4Theme.TextCyan,
+                        FlavorText = string.IsNullOrWhiteSpace(_engine.State.CountryLore)
+                            ? "点击返回仿《钢铁雄心4》国家与剧本选择界面。当前国家的国策与倒计时进度将自动保存！"
+                            : _engine.State.CountryLore,
+                        FooterHint = "左键点击：自动保存并返回国家选择大屏（原版国家 / 专升本国家 / 自定义国家）"
                     };
                     return true;
 

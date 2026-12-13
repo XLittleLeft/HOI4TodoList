@@ -146,11 +146,22 @@ namespace HOI4TodoList.UI.Controls
             RebuildInspector();
         }
 
+        public void OnModeSwitched()
+        {
+            _selectedFocusId = _engine.GetFocus("focus_study_week")?.Id
+                ?? _engine.State.ActiveFocusId
+                ?? _engine.State.Focuses.FirstOrDefault()?.Id;
+            _canvas.SelectedFocusId = _selectedFocusId;
+            _canvas.ResetViewport();
+            RebuildInspector();
+        }
+
         public void RefreshView()
         {
-            if (_selectedFocusId is not null && _engine.GetFocus(_selectedFocusId) is null)
+            if (_selectedFocusId is null || _engine.GetFocus(_selectedFocusId) is null)
             {
-                _selectedFocusId = _engine.State.Focuses.FirstOrDefault()?.Id;
+                _selectedFocusId = _engine.GetFocus("focus_study_week")?.Id
+                    ?? _engine.State.Focuses.FirstOrDefault()?.Id;
             }
             _canvas.SelectedFocusId = _selectedFocusId;
             _canvas.Invalidate();
@@ -320,6 +331,23 @@ namespace HOI4TodoList.UI.Controls
                 };
                 _inspectorPanel.Controls.Add(lblDone);
                 y += 28;
+            }
+
+            // Mutually exclusive notice in inspector
+            if (focus.MutuallyExclusiveIds.Count > 0)
+            {
+                string exNames = string.Join("、", focus.MutuallyExclusiveIds.Select(id => $"「{_engine.GetFocus(id)?.Title ?? id}」"));
+                string exNotice = $"⚔ 互斥路线：{exNames}\n（一旦启动或完成其中一条路线，另一条互斥国策将锁定）";
+                int exH = TextRenderer.MeasureText(exNotice, Hoi4Theme.FontSmallBold, new Size(w - 8, 200), TextFormatFlags.WordBreak).Height + 8;
+                _inspectorPanel.Controls.Add(new Label
+                {
+                    Text = exNotice,
+                    Location = new Point(14, y),
+                    Size = new Size(w - 4, Math.Max(34, exH)),
+                    Font = Hoi4Theme.FontSmallBold,
+                    ForeColor = Hoi4Theme.TextAmber
+                });
+                y += Math.Max(34, exH) + 6;
             }
 
             // Prerequisites
@@ -521,11 +549,19 @@ namespace HOI4TodoList.UI.Controls
 
             float minX = _engine.State.Focuses.Min(f => f.GridColumn * CellW);
             float maxX = _engine.State.Focuses.Max(f => f.GridColumn * CellW + NodeW);
+            float minY = _engine.State.Focuses.Min(f => f.GridRow * CellH);
+            float maxY = _engine.State.Focuses.Max(f => f.GridRow * CellH + NodeH);
+
             float treeW = Math.Max(NodeW, maxX - minX);
+            float treeH = Math.Max(NodeH, maxY - minY);
             float availW = Math.Max(300, Width - 56);
-            _zoom = Math.Clamp(availW / treeW, 0.65f, 1.0f);
+            float availH = Math.Max(260, Height - 64);
+
+            float zoomW = availW / treeW;
+            float zoomH = availH / treeH;
+            _zoom = Math.Clamp(Math.Min(zoomW, zoomH), 0.65f, 1.0f);
             _panX = (Width - treeW * _zoom) / 2f - minX * _zoom;
-            _panY = 48;
+            _panY = Math.Max(28, (Height - treeH * _zoom) / 2f - minY * _zoom);
             Invalidate();
         }
 
@@ -587,7 +623,7 @@ namespace HOI4TodoList.UI.Controls
                     ]);
                 }
 
-                // Mutually exclusive horizontal indicator
+                // Mutually exclusive iconic HOI4 crimson-brass "< 互斥 >" connector bar!
                 foreach (var exId in focus.MutuallyExclusiveIds)
                 {
                     if (string.CompareOrdinal(focus.Id, exId) >= 0) continue;
@@ -596,11 +632,47 @@ namespace HOI4TodoList.UI.Controls
 
                     var r1 = GetNodeWorldRect(focus);
                     var r2 = GetNodeWorldRect(other);
-                    var p1 = WorldToScreen(r1.X + r1.Width / 2f, r1.Y + r1.Height / 2f);
-                    var p2 = WorldToScreen(r2.X + r2.Width / 2f, r2.Y + r2.Height / 2f);
 
-                    using var exPen = new Pen(Hoi4Theme.TextRed, 2f) { DashStyle = DashStyle.Dot };
-                    g.DrawLine(exPen, p1, p2);
+                    // Connect facing edges so the bar & badge sit cleanly in the gap between the two nodes
+                    var leftRect = r1.X <= r2.X ? r1 : r2;
+                    var rightRect = r1.X <= r2.X ? r2 : r1;
+
+                    PointF p1, p2;
+                    if (Math.Abs(leftRect.Y - rightRect.Y) < 20 && rightRect.Left > leftRect.Right)
+                    {
+                        p1 = WorldToScreen(leftRect.Right, leftRect.Y + leftRect.Height * 0.56f);
+                        p2 = WorldToScreen(rightRect.Left, rightRect.Y + rightRect.Height * 0.56f);
+                    }
+                    else
+                    {
+                        p1 = WorldToScreen(leftRect.X + leftRect.Width / 2f, leftRect.Y + leftRect.Height * 0.56f);
+                        p2 = WorldToScreen(rightRect.X + rightRect.Width / 2f, rightRect.Y + rightRect.Height * 0.56f);
+                    }
+
+                    using (var exPenGlow = new Pen(Color.FromArgb(90, Hoi4Theme.TextRed), 5f))
+                        g.DrawLine(exPenGlow, p1, p2);
+                    using (var exPen = new Pen(Hoi4Theme.TextRed, 2.2f))
+                        g.DrawLine(exPen, p1, p2);
+
+                    // Draw authentic HOI4 central "< ! >" / "◄ 互斥 ►" badge at midpoint
+                    if (_zoom >= 0.62f)
+                    {
+                        float mx = (p1.X + p2.X) / 2f;
+                        float my = (p1.Y + p2.Y) / 2f;
+                        int bw = (int)Math.Round(68 * _zoom);
+                        int bh = (int)Math.Round(22 * _zoom);
+                        var badgeRect = new Rectangle((int)(mx - bw / 2f), (int)(my - bh / 2f), Math.Max(46, bw), Math.Max(18, bh));
+
+                        Hoi4Theme.DrawBevelPanel(g, badgeRect,
+                            Color.FromArgb(96, 28, 28),
+                            Color.FromArgb(56, 16, 18),
+                            Hoi4Theme.TextRed,
+                            goldTrim: false);
+
+                        TextRenderer.DrawText(g, "◄ 互斥 ►", Hoi4Theme.FontSmallBold, badgeRect,
+                            Hoi4Theme.TextAmber,
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                    }
                 }
             }
 
@@ -758,6 +830,7 @@ namespace HOI4TodoList.UI.Controls
             var hit = HitTestNode(e.Location);
             if (hit is not null)
             {
+                Hoi4SoundService.Play(Hoi4Sfx.UiClick);
                 SelectedFocusId = hit;
                 FocusSelected?.Invoke(hit);
                 Invalidate();
@@ -803,6 +876,7 @@ namespace HOI4TodoList.UI.Controls
 
                 if (hit is not null)
                 {
+                    Hoi4SoundService.Play(Hoi4Sfx.UiHover);
                     string capturedId = hit;
                     Hoi4TooltipForm.ShowTooltip(this, () =>
                     {

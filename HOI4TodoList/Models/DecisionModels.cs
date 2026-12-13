@@ -156,6 +156,23 @@ namespace HOI4TodoList.Models
         /// </summary>
         public List<string> UnlocksDecisionIds { get; set; } = [];
 
+        /// <summary>
+        /// 学科联动标签（如 MATH2_DAILY / ROT_CHINESE / ROT_ENGLISH / ROT_COMP / DAILY_1H_MISSION）
+        /// 用于每日1小时学习计划的自动轮换高亮与子条件自动勾选联动
+        /// </summary>
+        public string? SubjectRoleTag { get; set; }
+
+        /// <summary>
+        /// 若为 true，则倒计时严格绑定现实自然日（00:00 ~ 24:00），进度条直接反映当天还剩多少时间；
+        /// 当天完成后保持「今日已完成」，次日 00:00 自动刷新新一轮（无需依赖何时打开软件）
+        /// </summary>
+        public bool SyncWithNaturalDay { get; set; }
+
+        /// <summary>
+        /// 自然日追踪戳（格式 yyyy-MM-dd），用于检测跨天自动刷新与漏打卡结算
+        /// </summary>
+        public string? CalendarDayStamp { get; set; }
+
         public DateTime CreatedAt { get; set; } = DateTime.Now;
         public DateTime? LastCompletedAt { get; set; }
     }

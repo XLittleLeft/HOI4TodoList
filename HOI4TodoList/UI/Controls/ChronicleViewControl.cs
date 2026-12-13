@@ -10,7 +10,11 @@ namespace HOI4TodoList.UI.Controls
         private readonly Panel _logsPanel;
         private readonly TextBox _txtNationName;
         private readonly CheckBox _chkPopups;
+        private readonly CheckBox _chkSounds;
+        private readonly Button _btnSwitchCountry;
+        private readonly Button _btnReset;
         private readonly Label _lblSummary;
+        public event Action? CountrySelectRequested;
 
         public ChronicleViewControl(GameEngine engine)
         {
@@ -76,6 +80,30 @@ namespace HOI4TodoList.UI.Controls
 
             left.Controls.Add(new Label
             {
+                Text = "剧本与国家切换：",
+                Location = new Point(16, y + 6),
+                AutoSize = true,
+                Font = Hoi4Theme.FontBody,
+                ForeColor = Hoi4Theme.TextSecondary
+            });
+
+            _btnSwitchCountry = new Button
+            {
+                Text = "⚑ 返回国家选择界面（切换原版 / 专升本 / 自定义国家）",
+                Location = new Point(145, y),
+                Size = new Size(315, 30)
+            };
+            Hoi4Theme.StyleNativeButton(_btnSwitchCountry, gold: true);
+            _btnSwitchCountry.Click += (_, _) =>
+            {
+                Hoi4SoundService.Play(Hoi4Sfx.PaperTab);
+                CountrySelectRequested?.Invoke();
+            };
+            left.Controls.Add(_btnSwitchCountry);
+            y += 38;
+
+            left.Controls.Add(new Label
+            {
                 Text = "阵营 / 个人档案名称：",
                 Location = new Point(16, y + 4),
                 AutoSize = true,
@@ -124,27 +152,68 @@ namespace HOI4TodoList.UI.Controls
                 StorageService.Save(_engine.State);
             };
             left.Controls.Add(_chkPopups);
+            y += 28;
+
+            _chkSounds = new CheckBox
+            {
+                Text = "启用钢四风格音效（机械按键 / 卷宗翻页 / 钢印颁布 / 铜管号角）",
+                Checked = _engine.State.EnableSoundEffects,
+                Location = new Point(16, y),
+                Size = new Size(348, 24),
+                ForeColor = Hoi4Theme.TextPrimary,
+                Font = Hoi4Theme.FontSmall,
+                Cursor = Cursors.Hand
+            };
+            _chkSounds.CheckedChanged += (_, _) =>
+            {
+                _engine.State.EnableSoundEffects = _chkSounds.Checked;
+                Hoi4SoundService.Enabled = _chkSounds.Checked;
+                if (_chkSounds.Checked) Hoi4SoundService.Play(Hoi4Sfx.DecisionComplete);
+                StorageService.Save(_engine.State);
+            };
+
+            var btnTestHorn = new Button { Text = "🔊 试听号角", Location = new Point(368, y - 2), Size = new Size(92, 26) };
+            Hoi4Theme.StyleNativeButton(btnTestHorn, gold: true);
+            btnTestHorn.Click += (_, _) =>
+            {
+                bool prev = Hoi4SoundService.Enabled;
+                Hoi4SoundService.Enabled = true;
+                Hoi4SoundService.Play(Hoi4Sfx.FocusComplete);
+                Hoi4SoundService.Enabled = prev;
+            };
+            left.Controls.AddRange([_chkSounds, btnTestHorn]);
             y += 36;
 
-            var btnExport = new Button { Text = "导出 JSON 备份", Location = new Point(16, y), Size = new Size(126, 30) };
+            var btnExport = new Button { Text = "导出 JSON", Location = new Point(16, y), Size = new Size(92, 30) };
             Hoi4Theme.StyleNativeButton(btnExport);
             btnExport.Click += (_, _) => ExportBackup();
 
-            var btnImport = new Button { Text = "导入 JSON 备份", Location = new Point(150, y), Size = new Size(126, 30) };
+            var btnImport = new Button { Text = "导入 JSON", Location = new Point(114, y), Size = new Size(92, 30) };
             Hoi4Theme.StyleNativeButton(btnImport);
             btnImport.Click += (_, _) => ImportBackup();
 
-            var btnReset = new Button { Text = "重置默认「学习一星期」数据", Location = new Point(284, y), Size = new Size(176, 30) };
-            Hoi4Theme.StyleNativeButton(btnReset, danger: true);
-            btnReset.Click += (_, _) =>
+            var btnOpenDir = new Button { Text = "📂 打开存档目录", Location = new Point(212, y), Size = new Size(116, 30) };
+            Hoi4Theme.StyleNativeButton(btnOpenDir, gold: true);
+            btnOpenDir.Click += (_, _) =>
             {
-                if (MessageBox.Show("将清空当前自定义进度并恢复默认「学习一星期」国策与决议示例，确定吗？", "重置确认",
+                try
+                {
+                    System.Diagnostics.Process.Start("explorer.exe", StorageService.GetAppFolder());
+                }
+                catch { }
+            };
+
+            _btnReset = new Button { Text = "重置当前国家", Location = new Point(334, y), Size = new Size(126, 30) };
+            Hoi4Theme.StyleNativeButton(_btnReset, danger: true);
+            _btnReset.Click += (_, _) =>
+            {
+                if (MessageBox.Show($"将重置当前国家「{_engine.State.NationName}」为初始开局数据（其他国家的独立存档不受影响），确定吗？", "重置确认",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                 {
                     _engine.ResetToDefault();
                 }
             };
-            left.Controls.AddRange([btnExport, btnImport, btnReset]);
+            left.Controls.AddRange([btnExport, btnImport, btnOpenDir, _btnReset]);
 
             split.Panel1.Controls.Add(left);
 
@@ -195,6 +264,8 @@ namespace HOI4TodoList.UI.Controls
         {
             _txtNationName.Text = _engine.State.NationName;
             _chkPopups.Checked = _engine.State.EnableEventPopups;
+            _chkSounds.Checked = _engine.State.EnableSoundEffects;
+            _btnReset.Text = "重置该国进度";
 
             // Rebuild Spirits cards
             _spiritsFlow.SuspendLayout();
@@ -245,10 +316,11 @@ namespace HOI4TodoList.UI.Controls
             int doneFocus = _engine.State.Focuses.Count(f => f.IsCompleted);
             int totalFocus = _engine.State.Focuses.Count;
             int activeTimed = _engine.State.Decisions.Count(d => d.Status == DecisionStatus.InProgress);
+            string nationFile = Path.GetFileName(StorageService.GetNationFilePath(_engine.State.NationId));
             _lblSummary.Text =
                 $"• 已完成待办决议：{_engine.State.TotalCompletedDecisions} 次    |    进行中倒计时：{activeTimed} 项\n" +
                 $"• 已完成国家焦点：{doneFocus} / {totalFocus} 项    |    限时逾期次数：{_engine.State.TotalFailedMissions} 次\n" +
-                $"• 国家精神累计政治点数加成：+{_engine.TotalPoliticalPowerBonusPercent:0.#}%    |    存档位置：%LocalAppData%\\HOI4TodoList";
+                $"• 精神点数加成：+{_engine.TotalPoliticalPowerBonusPercent:0.#}%    |    独立存档：nations\\{nationFile}";
 
             // Rebuild Logs
             _logsPanel.SuspendLayout();

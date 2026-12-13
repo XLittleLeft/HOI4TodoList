@@ -35,21 +35,83 @@ namespace HOI4TodoList.Services
         public GameEngine(AppState state)
         {
             State = state;
+            Hoi4SoundService.Enabled = state.EnableSoundEffects;
+            Hoi4SoundService.Initialize();
             EnsureUnlockedTimedMissionsStarted();
+            SyncNaturalDayDecisions(allowPopup: false);
         }
 
         public void ReplaceState(AppState newState)
         {
             State = newState;
+            Hoi4SoundService.Enabled = newState.EnableSoundEffects;
             EnsureUnlockedTimedMissionsStarted();
+            SyncNaturalDayDecisions(allowPopup: false);
             StorageService.Save(State);
             StateChanged?.Invoke();
         }
 
         public void ResetToDefault()
         {
-            ReplaceState(DefaultDataFactory.CreateDefaultState());
-            ToastTriggered?.Invoke("已重置为默认「学习一星期」演示档案", LogSeverity.Info);
+            bool keepSfx = State.EnableSoundEffects;
+            AppState fresh = State.IsBuiltInNation
+                ? DefaultDataFactory.CreateBuiltInNation(State.NationId)
+                : DefaultDataFactory.CreateCustomNation(State.NationName, State.LeaderTitle, State.IdeologyName, State.CountryLore, State.FlagStyle);
+            fresh.NationId = State.NationId;
+            fresh.IsBuiltInNation = State.IsBuiltInNation;
+            fresh.EnableSoundEffects = keepSfx;
+
+            ReplaceState(fresh);
+            Hoi4SoundService.Play(Hoi4Sfx.PaperTab);
+            ToastTriggered?.Invoke($"已重置「{State.NationName}」为初始开局状态（其他国家存档不受影响）", LogSeverity.Info);
+        }
+
+        public void LoadNation(AppState targetNation)
+        {
+            bool keepSfx = State.EnableSoundEffects;
+            StorageService.Save(State);
+
+            targetNation.EnableSoundEffects = keepSfx;
+            State = targetNation;
+            Hoi4SoundService.Enabled = keepSfx;
+            EnsureUnlockedTimedMissionsStarted();
+            SyncNaturalDayDecisions(allowPopup: false);
+            StorageService.Save(State);
+
+            var prefs = StorageService.LoadPreferences();
+            prefs.LastSelectedNationId = State.NationId;
+            prefs.EnableSoundEffects = keepSfx;
+            StorageService.SavePreferences(prefs);
+
+            Hoi4SoundService.Play(Hoi4Sfx.FocusStart);
+            ToastTriggered?.Invoke($"已进入「{State.NationName}」指挥部", LogSeverity.Focus);
+            StateChanged?.Invoke();
+        }
+
+        /// <summary>
+        /// 计算山东专升本每日 1 小时排班（每天必学高数Ⅱ 40m + 语/英/计三科按日轮换 20m）
+        /// </summary>
+        public (string BannerText, string RecommendedRotationTag, string SubjectName, bool IsPreviewTomorrow) GetDailyRotationSchedule(DateTime? nowOverride = null)
+        {
+            var today = (nowOverride ?? DateTime.Now).Date;
+            var start = State.StudyStartDate.Date;
+
+            bool isPreview = today < start;
+            int dayIndex = isPreview ? 0 : (int)(today - start).TotalDays;
+            int slot = ((dayIndex % 3) + 3) % 3;
+
+            var (tag, subName) = slot switch
+            {
+                0 => ("ROT_CHINESE", "大学语文 (文言文/写作)"),
+                1 => ("ROT_ENGLISH", "专升本英语 (优势保分)"),
+                _ => ("ROT_COMP", "计算机 (Win10/Office冲90+)")
+            };
+
+            string banner = isPreview
+                ? $"明日({start:MM月dd日})首日1h排班：高数Ⅱ(40m) + {subName}(20m)"
+                : $"今日(第{dayIndex + 1}天)1h排班：高数Ⅱ(40m) + {subName}(20m)";
+
+            return (banner, tag, subName, isPreview);
         }
 
         public double TotalPoliticalPowerBonusPercent =>
@@ -101,9 +163,21 @@ namespace HOI4TodoList.Services
                 }
             }
 
-            // 2. Advance active decisions & cooldowns
+            // 2. Sync natural-day (00:00~24:00 wall-clock) decisions first
+            if (SyncNaturalDayDecisions(allowPopup: true, out bool natTicked))
+            {
+                structuralChange = true;
+            }
+            if (natTicked)
+            {
+                ticked = true;
+            }
+
+            // 3. Advance standard duration decisions & cooldowns
             foreach (var dec in State.Decisions.ToList())
             {
+                if (dec.SyncWithNaturalDay) continue;
+
                 if (dec.Status == DecisionStatus.InProgress)
                 {
                     dec.RemainingSeconds = Math.Max(0, dec.RemainingSeconds - delta);
@@ -271,6 +345,7 @@ namespace HOI4TodoList.Services
             if (status != FocusStatus.Available) return false;
 
             State.ActiveFocusId = focus.Id;
+            Hoi4SoundService.Play(Hoi4Sfx.FocusStart);
 
             var newlyActivated = ActivateNewlyUnlockedTimedMissions(focus.Id, onStart: true);
             var unlockedCats = GetCategoriesUnlockedByFocus(focus.Id)
@@ -320,6 +395,7 @@ namespace HOI4TodoList.Services
             if (string.IsNullOrEmpty(State.ActiveFocusId)) return;
             var focus = GetFocus(State.ActiveFocusId);
             State.ActiveFocusId = null;
+            Hoi4SoundService.Play(Hoi4Sfx.PaperTab);
             if (focus is not null)
             {
                 AddLog($"中止国策：「{focus.Title}」", $"已保留当前进度 ({focus.ElapsedSeconds / Math.Max(1, focus.DurationSeconds):P0})。", LogSeverity.Warning);
@@ -348,6 +424,7 @@ namespace HOI4TodoList.Services
             }
             else
             {
+                Hoi4SoundService.Play(Hoi4Sfx.DecisionEnact);
                 AddLog($"国策打卡推进：「{focus.Title}」", $"手动推进 {FormatDuration(secondsToAdd)}，当前进度 {focus.ElapsedSeconds / Math.Max(1, focus.DurationSeconds):P0}。", LogSeverity.Focus);
                 ToastTriggered?.Invoke($"「{focus.Title}」进度 +{FormatDuration(secondsToAdd)}", LogSeverity.Success);
                 StorageService.Save(State);
@@ -375,6 +452,7 @@ namespace HOI4TodoList.Services
             {
                 State.ActiveFocusId = null;
             }
+            Hoi4SoundService.Play(Hoi4Sfx.FocusComplete);
 
             int ppGain = CalculateEffectivePpReward(focus.RewardPoliticalPower);
             State.PoliticalPower = Math.Min(9999, State.PoliticalPower + ppGain);
@@ -617,6 +695,7 @@ namespace HOI4TodoList.Services
 
             if (!CanExecuteOrCompleteDecision(dec, out string reason))
             {
+                Hoi4SoundService.Play(Hoi4Sfx.AlertWarning);
                 ToastTriggered?.Invoke(reason, LogSeverity.Warning);
                 return false;
             }
@@ -624,6 +703,7 @@ namespace HOI4TodoList.Services
             if (dec.Type == DecisionType.ActiveTimed && dec.Status == DecisionStatus.Available)
             {
                 // Start ongoing timer decision
+                Hoi4SoundService.Play(Hoi4Sfx.DecisionEnact);
                 State.PoliticalPower = Math.Max(0, State.PoliticalPower - dec.PoliticalPowerCost);
                 dec.Status = DecisionStatus.InProgress;
                 dec.RemainingSeconds = Math.Max(1, dec.DurationSeconds);
@@ -649,6 +729,7 @@ namespace HOI4TodoList.Services
             var sub = dec?.SubConditions.FirstOrDefault(s => s.Id == subConditionId);
             if (sub is null) return;
             sub.IsMet = !sub.IsMet;
+            Hoi4SoundService.Play(Hoi4Sfx.UiClick);
             StorageService.Save(State);
             StateChanged?.Invoke();
         }
@@ -660,10 +741,22 @@ namespace HOI4TodoList.Services
 
             foreach (var sub in dec.SubConditions) sub.IsMet = false;
             dec.CooldownRemainingSeconds = 0;
-            dec.RemainingSeconds = dec.DurationSeconds;
-            dec.Status = dec.Type == DecisionType.TimedMission && IsDecisionUnlocked(dec)
-                ? DecisionStatus.InProgress
-                : DecisionStatus.Available;
+            if (dec.SyncWithNaturalDay)
+            {
+                var now = DateTime.Now;
+                dec.DurationSeconds = 86400;
+                dec.RemainingSeconds = Math.Max(1, (now.Date.AddDays(1) - now).TotalSeconds);
+                dec.CalendarDayStamp = now.ToString("yyyy-MM-dd");
+                dec.LastCompletedAt = null;
+                dec.Status = IsDecisionUnlocked(dec) ? DecisionStatus.InProgress : DecisionStatus.Available;
+            }
+            else
+            {
+                dec.RemainingSeconds = dec.DurationSeconds;
+                dec.Status = dec.Type == DecisionType.TimedMission && IsDecisionUnlocked(dec)
+                    ? DecisionStatus.InProgress
+                    : DecisionStatus.Available;
+            }
 
             AddLog($"重置决议：「{dec.Title}」", "已重新激活此待办决议。", LogSeverity.Info);
             ToastTriggered?.Invoke($"已重置「{dec.Title}」", LogSeverity.Info);
@@ -685,16 +778,41 @@ namespace HOI4TodoList.Services
 
         private void CompleteDecisionInternal(DecisionItem dec, bool autoCompleted)
         {
+            Hoi4SoundService.Play(Hoi4Sfx.DecisionComplete);
             dec.CompletionCount++;
             dec.LastCompletedAt = DateTime.Now;
             State.TotalCompletedDecisions++;
+
+            // Auto-link daily 1-hour ZhuanShengBen sub-tasks into the daily total mission!
+            if (!string.IsNullOrEmpty(dec.SubjectRoleTag))
+            {
+                var dailyMission = State.Decisions.FirstOrDefault(d => d.SubjectRoleTag == "DAILY_1H_MISSION");
+                if (dailyMission is not null && dailyMission.SubConditions.Count >= 2)
+                {
+                    if (dec.SubjectRoleTag == "MATH2_DAILY")
+                    {
+                        dailyMission.SubConditions[0].IsMet = true;
+                    }
+                    else if (dec.SubjectRoleTag is "ROT_CHINESE" or "ROT_ENGLISH" or "ROT_COMP")
+                    {
+                        dailyMission.SubConditions[1].IsMet = true;
+                    }
+                }
+            }
 
             int ppGain = CalculateEffectivePpReward(dec.RewardPoliticalPower);
             State.PoliticalPower = Math.Min(9999, State.PoliticalPower + ppGain);
             State.Stability = Math.Clamp(State.Stability + dec.RewardStability, 0, 100);
             State.FocusMorale = Math.Clamp(State.FocusMorale + dec.RewardFocusMorale, 0, 100);
 
-            if (dec.IsRepeatable)
+            if (dec.SyncWithNaturalDay)
+            {
+                // Completed for today! Stay Completed until 00:00 midnight rollover
+                dec.Status = DecisionStatus.Completed;
+                dec.RemainingSeconds = 0;
+                dec.CalendarDayStamp = DateTime.Now.ToString("yyyy-MM-dd");
+            }
+            else if (dec.IsRepeatable)
             {
                 foreach (var sub in dec.SubConditions) sub.IsMet = false;
                 if (dec.CooldownSeconds > 0)
@@ -750,6 +868,7 @@ namespace HOI4TodoList.Services
 
         private void FailTimedMissionInternal(DecisionItem dec)
         {
+            Hoi4SoundService.Play(Hoi4Sfx.AlertWarning);
             dec.Status = DecisionStatus.Failed;
             dec.RemainingSeconds = 0;
             State.TotalFailedMissions++;
@@ -796,14 +915,132 @@ namespace HOI4TodoList.Services
 
         public void EnsureUnlockedTimedMissionsStarted()
         {
+            var now = DateTime.Now;
             foreach (var dec in State.Decisions)
             {
+                if (dec.SyncWithNaturalDay)
+                {
+                    dec.DurationSeconds = 86400;
+                    dec.CalendarDayStamp ??= now.ToString("yyyy-MM-dd");
+                    if (IsDecisionUnlocked(dec) && dec.LastCompletedAt?.Date != now.Date)
+                    {
+                        dec.Status = DecisionStatus.InProgress;
+                        dec.RemainingSeconds = Math.Max(1, (now.Date.AddDays(1) - now).TotalSeconds);
+                    }
+                    continue;
+                }
+
                 if (dec.Type == DecisionType.TimedMission && dec.Status == DecisionStatus.Available && IsDecisionUnlocked(dec))
                 {
                     dec.Status = DecisionStatus.InProgress;
                     if (dec.RemainingSeconds <= 0) dec.RemainingSeconds = Math.Max(1, dec.DurationSeconds);
                 }
             }
+        }
+
+        private bool SyncNaturalDayDecisions(bool allowPopup) =>
+            SyncNaturalDayDecisions(allowPopup, out _);
+
+        /// <summary>
+        /// 同步所有绑定自然日（00:00~24:00）的决议：
+        /// 1. 剩余秒数严格等于今天距离 24:00 午夜的真实秒数（一天过去多少，进度条就走掉多少）；
+        /// 2. 当天已完成则保持 Completed 状态，跨过 00:00 进入新自然日时自动重置子条件并开启新一轮；
+        /// 3. 若跨天时昨日（且已满 StudyStartDate 正式开练日）未打卡，则结算一次昨日未完成惩罚并自动开启今日新任务。
+        /// </summary>
+        private bool SyncNaturalDayDecisions(bool allowPopup, out bool timeUpdated)
+        {
+            timeUpdated = false;
+            bool structuralChanged = false;
+            var now = DateTime.Now;
+            var today = now.Date;
+            string todayStamp = today.ToString("yyyy-MM-dd");
+            double secondsLeftToday = Math.Max(1, (today.AddDays(1) - now).TotalSeconds);
+
+            foreach (var dec in State.Decisions)
+            {
+                if (!dec.SyncWithNaturalDay) continue;
+                if (!IsDecisionUnlocked(dec)) continue;
+
+                dec.DurationSeconds = 86400;
+                bool completedToday = dec.LastCompletedAt.HasValue && dec.LastCompletedAt.Value.Date == today;
+
+                // Detect calendar day rollover (e.g. yesterday -> today)
+                if (!string.IsNullOrEmpty(dec.CalendarDayStamp) && dec.CalendarDayStamp != todayStamp)
+                {
+                    bool prevDayMissed = false;
+                    if (DateTime.TryParse(dec.CalendarDayStamp, out var prevDate))
+                    {
+                        // Only count as missed if previous day was on/after StudyStartDate (e.g. >= 2026-12-14)
+                        bool wasOfficialStudyDay = !State.EnableDailyZsbRotation || prevDate.Date >= State.StudyStartDate.Date;
+                        bool completedOnPrevDay = dec.LastCompletedAt.HasValue && dec.LastCompletedAt.Value.Date >= prevDate.Date;
+                        prevDayMissed = wasOfficialStudyDay && !completedOnPrevDay;
+                    }
+
+                    if (prevDayMissed)
+                    {
+                        State.TotalFailedMissions++;
+                        State.Stability = Math.Clamp(State.Stability - dec.PenaltyStability, 0, 100);
+                        State.FocusMorale = Math.Clamp(State.FocusMorale - dec.PenaltyFocusMorale, 0, 100);
+                        AddLog($"昨日打卡未完成：「{dec.Title}」",
+                            $"已跨入新自然日（{today:MM-dd}），自律稳定度 -{dec.PenaltyStability:0.#}%，今日新一轮已自动开启！",
+                            LogSeverity.Warning);
+
+                        if (allowPopup)
+                        {
+                            Hoi4SoundService.Play(Hoi4Sfx.AlertWarning);
+                        }
+                    }
+                    else
+                    {
+                        AddLog($"新自然日刷新：「{dec.Title}」",
+                            $"进入 {today:yyyy-MM-dd}，每日任务条件已自动重置！",
+                            LogSeverity.Info);
+                    }
+
+                    // Reset for the brand-new calendar day!
+                    foreach (var sub in dec.SubConditions) sub.IsMet = false;
+                    dec.CalendarDayStamp = todayStamp;
+                    if (!completedToday)
+                    {
+                        dec.Status = DecisionStatus.InProgress;
+                        dec.RemainingSeconds = secondsLeftToday;
+                    }
+                    structuralChanged = true;
+                }
+
+                dec.CalendarDayStamp ??= todayStamp;
+
+                if (completedToday)
+                {
+                    if (dec.Status != DecisionStatus.Completed)
+                    {
+                        dec.Status = DecisionStatus.Completed;
+                        dec.RemainingSeconds = 0;
+                        structuralChanged = true;
+                    }
+                }
+                else
+                {
+                    if (dec.Status != DecisionStatus.InProgress)
+                    {
+                        dec.Status = DecisionStatus.InProgress;
+                        structuralChanged = true;
+                    }
+
+                    if (Math.Abs(dec.RemainingSeconds - secondsLeftToday) >= 0.2)
+                    {
+                        dec.RemainingSeconds = secondsLeftToday;
+                        timeUpdated = true;
+                    }
+                }
+            }
+
+            if (structuralChanged)
+            {
+                StorageService.Save(State);
+            }
+
+            return structuralChanged;
         }
 
         // ==================== CRUD OPERATIONS ====================
@@ -883,6 +1120,12 @@ namespace HOI4TodoList.Services
 
         public void AddOrUpdateFocus(NationalFocus focus)
         {
+            // Keep mutually exclusive symmetric (both newly added and removed links)
+            focus.MutuallyExclusiveIds = focus.MutuallyExclusiveIds
+                .Where(id => id != focus.Id && !focus.PrerequisiteIds.Contains(id))
+                .Distinct()
+                .ToList();
+
             int idx = State.Focuses.FindIndex(f => f.Id == focus.Id);
             if (idx >= 0)
             {
@@ -894,16 +1137,22 @@ namespace HOI4TodoList.Services
                 AddLog($"新增国家焦点：「{focus.Title}」", $"持续时间：{FormatDuration(focus.DurationSeconds)}", LogSeverity.Focus);
             }
 
-            // Keep mutually exclusive symmetric
-            foreach (var exId in focus.MutuallyExclusiveIds)
+            foreach (var other in State.Focuses.Where(f => f.Id != focus.Id))
             {
-                var other = GetFocus(exId);
-                if (other is not null && !other.MutuallyExclusiveIds.Contains(focus.Id))
+                if (focus.MutuallyExclusiveIds.Contains(other.Id))
                 {
-                    other.MutuallyExclusiveIds.Add(focus.Id);
+                    if (!other.MutuallyExclusiveIds.Contains(focus.Id))
+                    {
+                        other.MutuallyExclusiveIds.Add(focus.Id);
+                    }
+                }
+                else
+                {
+                    other.MutuallyExclusiveIds.Remove(focus.Id);
                 }
             }
 
+            Hoi4SoundService.Play(Hoi4Sfx.PaperTab);
             StorageService.Save(State);
             StateChanged?.Invoke();
         }

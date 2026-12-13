@@ -287,6 +287,123 @@ namespace HOI4TodoList.UI
             return pts;
         }
 
+        public static void DrawNationFlag(Graphics g, Rectangle rect, NationFlagStyle style)
+        {
+            if (rect.Width < 12 || rect.Height < 10) return;
+            var old = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            switch (style)
+            {
+                case NationFlagStyle.MedicalGold:
+                    // Deep medical teal-navy field + brass frame + white/emerald medical cross & gold star
+                    Hoi4Theme.DrawBevelPanel(g, rect,
+                        Color.FromArgb(20, 68, 82),
+                        Color.FromArgb(13, 42, 54),
+                        Hoi4Theme.BrassBright, goldTrim: true);
+
+                    // Horizontal gold-trimmed emerald ribbon
+                    int bandH = Math.Max(6, rect.Height / 3);
+                    int bandY = rect.Y + (rect.Height - bandH) / 2;
+                    using (var band = new SolidBrush(Color.FromArgb(28, 98, 84)))
+                        g.FillRectangle(band, rect.X + 2, bandY, rect.Width - 4, bandH);
+                    using (var gp = new Pen(Color.FromArgb(140, Hoi4Theme.BrassBright), 1f))
+                    {
+                        g.DrawLine(gp, rect.X + 2, bandY, rect.Right - 3, bandY);
+                        g.DrawLine(gp, rect.X + 2, bandY + bandH, rect.Right - 3, bandY + bandH);
+                    }
+
+                    // Center White & Gold Medical Cross emblem
+                    float cx = rect.X + rect.Width / 2f;
+                    float cy = rect.Y + rect.Height / 2f;
+                    float r = Math.Min(rect.Width, rect.Height) * 0.36f;
+                    using (var medBg = new SolidBrush(Color.FromArgb(22, 34, 42)))
+                        g.FillEllipse(medBg, cx - r, cy - r, r * 2, r * 2);
+                    using (var medRim = new Pen(Hoi4Theme.BrassBright, 1.6f))
+                        g.DrawEllipse(medRim, cx - r, cy - r, r * 2, r * 2);
+
+                    float armLong = r * 1.18f;
+                    float armShort = Math.Max(3f, r * 0.44f);
+                    using (var crossBrush = new SolidBrush(Color.FromArgb(236, 246, 242)))
+                    {
+                        g.FillRectangle(crossBrush, cx - armLong / 2f, cy - armShort / 2f, armLong, armShort);
+                        g.FillRectangle(crossBrush, cx - armShort / 2f, cy - armLong / 2f, armShort, armLong);
+                    }
+                    break;
+
+                case NationFlagStyle.NavyCompass:
+                    Hoi4Theme.DrawBevelPanel(g, rect,
+                        Color.FromArgb(26, 48, 82),
+                        Color.FromArgb(16, 30, 54),
+                        Hoi4Theme.BrassMid, goldTrim: true);
+                    using (var crossP = new Pen(Color.FromArgb(90, Hoi4Theme.TextCyan), 2f))
+                    {
+                        g.DrawLine(crossP, rect.Left + 3, rect.Y + rect.Height / 2, rect.Right - 4, rect.Y + rect.Height / 2);
+                        g.DrawLine(crossP, rect.X + rect.Width / 2, rect.Top + 3, rect.X + rect.Width / 2, rect.Bottom - 4);
+                    }
+                    int cs = Math.Min(rect.Width, rect.Height) - 14;
+                    DrawIcon(g, new Rectangle(rect.X + (rect.Width - cs) / 2, rect.Y + (rect.Height - cs) / 2, cs, cs),
+                        IconKind.Compass, Hoi4Theme.BrassBright);
+                    break;
+
+                case NationFlagStyle.EmeraldShield:
+                    Hoi4Theme.DrawBevelPanel(g, rect,
+                        Color.FromArgb(30, 78, 52),
+                        Color.FromArgb(18, 46, 32),
+                        Hoi4Theme.BrassMid, goldTrim: true);
+                    int ss = Math.Min(rect.Width, rect.Height) - 14;
+                    DrawIcon(g, new Rectangle(rect.X + (rect.Width - ss) / 2, rect.Y + (rect.Height - ss) / 2, ss, ss),
+                        IconKind.Shield, Hoi4Theme.BrassBright);
+                    break;
+
+                case NationFlagStyle.ImperialGold:
+                    Hoi4Theme.DrawBevelPanel(g, rect,
+                        Color.FromArgb(82, 64, 26),
+                        Color.FromArgb(36, 29, 14),
+                        Hoi4Theme.BrassBright, goldTrim: true);
+                    int ms = Math.Min(rect.Width, rect.Height) - 14;
+                    DrawIcon(g, new Rectangle(rect.X + (rect.Width - ms) / 2, rect.Y + (rect.Height - ms) / 2, ms, ms),
+                        IconKind.Medal, Hoi4Theme.BrassBright);
+                    break;
+
+                default: // CrimsonStar (原版：自律联合阵线)
+                    Hoi4Theme.DrawBevelPanel(g, rect,
+                        Color.FromArgb(132, 34, 34),
+                        Color.FromArgb(88, 20, 22),
+                        Hoi4Theme.BrassMid, goldTrim: true);
+
+                    using (var bandBrush = new SolidBrush(Color.FromArgb(30, 40, 48)))
+                    {
+                        g.FillPolygon(bandBrush,
+                        [
+                            new Point(rect.Left + 2, rect.Bottom - rect.Height / 3),
+                            new Point(rect.Right - 2, rect.Top + rect.Height / 6),
+                            new Point(rect.Right - 2, rect.Bottom - 2),
+                            new Point(rect.Left + 2, rect.Bottom - 2)
+                        ]);
+                    }
+                    using (var goldStripe = new Pen(Hoi4Theme.BrassBright, 1.8f))
+                        g.DrawLine(goldStripe, rect.Left + 2, rect.Bottom - rect.Height / 3, rect.Right - 2, rect.Top + rect.Height / 6);
+
+                    int starSz = Math.Max(16, Math.Min(rect.Width, rect.Height) - 16);
+                    DrawIcon(g, new Rectangle(rect.X + (rect.Width - starSz) / 2, rect.Y + (rect.Height - starSz) / 2, starSz, starSz),
+                        IconKind.Star, Hoi4Theme.BrassBright);
+                    break;
+            }
+
+            g.SmoothingMode = old;
+        }
+
+        public static string GetFlagStyleLabel(NationFlagStyle style) => style switch
+        {
+            NationFlagStyle.CrimsonStar => "赤红斜钢金星旗",
+            NationFlagStyle.MedicalGold => "碧海白衣医疗十字旗",
+            NationFlagStyle.NavyCompass => "深蓝战略罗盘旗",
+            NationFlagStyle.EmeraldShield => "翠绿铁卫盾徽旗",
+            NationFlagStyle.ImperialGold => "黑金荣耀勋章旗",
+            _ => style.ToString()
+        };
+
         public static string GetIconLabel(IconKind icon) => icon switch
         {
             IconKind.Book => "书籍/学习",
